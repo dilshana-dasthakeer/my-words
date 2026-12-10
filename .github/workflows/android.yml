@@ -49,7 +49,7 @@ jobs:
               if not os.path.isdir(m): continue
               full.resize((l,l),Image.LANCZOS).save(os.path.join(m,'ic_launcher.png'));full.resize((l,l),Image.LANCZOS).save(os.path.join(m,'ic_launcher_round.png'));fg.resize((f,f),Image.LANCZOS).save(os.path.join(m,'ic_launcher_foreground.png'))
           os.makedirs(os.path.join(res,'values'),exist_ok=True)
-          open(os.path.join(res,'values','ic_launcher_background.xml'),'w').write('<?xml version="1.0" encoding="utf-8"?><resources><color name="ic_launcher_background">#C9A2E4</color></resources>')
+          open(os.path.join(res,'values','ic_launcher_background.xml'),'w').write('<?xml version="1.0" encoding="utf-8"?><resources><color name="ic_launcher_background">#7B4FB5</color></resources>')
           PY
       - name: Build debug APK
         run: |
