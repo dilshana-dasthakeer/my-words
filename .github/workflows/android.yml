@@ -30,7 +30,7 @@ jobs:
           cp icon-512.png icon-foreground.png "$RUNNER_TEMP/"
           cd "$RUNNER_TEMP/cap"
           npm init -y
-          npm install @capacitor/core@6 @capacitor/cli@6 @capacitor/android@6 @capacitor-community/text-to-speech@6
+          npm install @capacitor/core@6 @capacitor/cli@6 @capacitor/android@6 @capacitor-community/text-to-speech@5.1.0
           npx cap init "My Words" com.shazidil.mywords --web-dir=www
           npx cap add android
           VER=$(grep -o "APP_VERSION='[0-9.]*'" "$GITHUB_WORKSPACE/index.html" | grep -o "[0-9.]*[0-9]")
