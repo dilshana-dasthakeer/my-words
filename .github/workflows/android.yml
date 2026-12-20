@@ -38,6 +38,7 @@ jobs:
           sed -i "s/versionName \".*\"/versionName \"$VER\"/; s/versionCode [0-9]*/versionCode $CODE/" android/app/build.gradle
           echo "$VER" > "$GITHUB_WORKSPACE/.appver"
           npx cap sync android
+          grep -q 'android:allowBackup' android/app/src/main/AndroidManifest.xml || sed -i 's/<application/<application android:allowBackup="true"/' android/app/src/main/AndroidManifest.xml
           pip install pillow --break-system-packages || pip install pillow
           python3 - <<'PY'
           import os,glob

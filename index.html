@@ -309,7 +309,7 @@ function loadLocal(){
 }
 function save(){
   if(DEMO)return;
-  S.t=Date.now();clearTimeout(saveTimer);
+  S.t=Date.now();clearTimeout(saveTimer);setTimeout(function(){bkSnap();},1500);
   saveTimer=setTimeout(function(){try{localStorage.setItem(LS,JSON.stringify({items:S.words,t:S.t,meta:S.meta,covers:S.covers,info:S.info,settings:S.settings}));}catch(e){}},200);
 }
 function demoData(){
@@ -327,6 +327,56 @@ function demoData(){
   S.meta={streak:4,last:todayKey(),best:6,day:{date:todayKey(),count:3}};
 }
 
+/* ---------- automatic backup ---------- */
+var BKDB=null;
+function bkOpen(){return new Promise(function(res){try{if(BKDB)return res(BKDB);var r=indexedDB.open('mywords-bk',1);r.onupgradeneeded=function(){r.result.createObjectStore('snaps',{keyPath:'day'});};r.onsuccess=function(){BKDB=r.result;res(BKDB);};r.onerror=function(){res(null);};}catch(e){res(null);}});}
+function bkData(){return {app:'my-words',version:APP_VERSION,saved:new Date().toISOString(),items:S.words,meta:S.meta,covers:S.covers,info:S.info,settings:S.settings};}
+function dayKey(d){d=d||new Date();return d.getFullYear()+'-'+('0'+(d.getMonth()+1)).slice(-2)+'-'+('0'+d.getDate()).slice(-2);}
+async function bkSnap(force){
+  if(DEMO||!S.words.length)return;
+  var db=await bkOpen();if(!db)return;
+  var now=Date.now();if(!force&&now-(bkSnap.last||0)<120000)return;bkSnap.last=now;
+  try{var tx=db.transaction('snaps','readwrite'),st=tx.objectStore('snaps');st.put({day:dayKey(),t:now,n:S.words.length,data:JSON.stringify(bkData())});
+    var all=st.getAllKeys();all.onsuccess=function(){var ks=all.result.sort();while(ks.length>14){st.delete(ks.shift());}};}catch(e){}
+}
+async function bkList(){var db=await bkOpen();if(!db)return [];return new Promise(function(res){try{var q=db.transaction('snaps').objectStore('snaps').getAll();q.onsuccess=function(){res((q.result||[]).sort(function(a,b){return b.t-a.t;}));};q.onerror=function(){res([]);};}catch(e){res([]);}});}
+function bkApply(d,replace){
+  var n=0,have={};
+  if(replace){S.words=[];}
+  S.words.forEach(function(w){have[String(w.word).toLowerCase()]=1;});
+  (d.items||[]).forEach(function(w){if(w&&w.word&&!have[String(w.word).toLowerCase()]){S.words.push(w);have[String(w.word).toLowerCase()]=1;n++;}});
+  if(d.covers)for(var k in d.covers){if(S.covers[k]===undefined)S.covers[k]=d.covers[k];}
+  if(d.info)for(var k2 in d.info){if(!S.info[k2])S.info[k2]=d.info[k2];}
+  if(d.meta&&(replace||!S.meta||!S.meta.best||(d.meta.best||0)>S.meta.best))S.meta=Object.assign({},S.meta,d.meta);
+  if(d.settings&&replace)for(var k3 in d.settings)S.settings[k3]=d.settings[k3];
+  save();return n;
+}
+async function bkAutoRestore(){
+  if(DEMO||S.words.length)return;
+  var l=await bkList();if(!l.length||!l[0].n)return;
+  try{var n=bkApply(JSON.parse(l[0].data),true);if(n){if(S.settings.onboarded&&S.stage==='onboard')S.stage='app';applyText();toast(n+' word'+(n===1?'':'s')+' restored from your automatic backup');render();}}catch(e){}
+}
+function lastBackup(){return (S.meta&&S.meta.lastBackup)||0;}
+function backupDue(){return !DEMO&&S.words.length>0&&Date.now()-lastBackup()>7*DAY;}
+function ago(t){if(!t)return 'never';var d=Math.floor((Date.now()-t)/DAY);return d<1?'today':d===1?'yesterday':d+' days ago';}
+async function shareBackup(){
+  var text=JSON.stringify(bkData()),name='my-words-backup-'+dayKey()+'.json';
+  var done=false;
+  try{var f=new File([text],name,{type:'application/json'});if(navigator.canShare&&navigator.canShare({files:[f]})){await navigator.share({files:[f],title:'My Words backup'});done=true;}}catch(e){if(e&&e.name==='AbortError')return;}
+  if(!done)download(name,text,'application/json');
+  S.meta.lastBackup=Date.now();save();bkSnap(true);toast('Backup saved');render();
+}
+var BKLIST=[];
+async function bkRefresh(){BKLIST=await bkList();if(S.tab==='settings')render();}
+function bkCard(){
+  var due=backupDue();
+  var h='<div class="setcard"><h2>Backup</h2><p class="about">Your words are saved on this phone and copied automatically every day, so you can get them back. A backup file also protects you if you change phones or reinstall the app.</p>'+
+   '<p class="about"><b>Last backup file:</b> '+ago(lastBackup())+(due?' · <span style="color:var(--coral);font-weight:800">time to make a new one</span>':'')+'</p>'+
+   '<div class="row" style="flex-wrap:wrap"><button class="btn small" data-act="exportjson">Save backup file</button><label class="btn small soft" for="imp" style="display:inline-flex;align-items:center;cursor:pointer;text-transform:none;letter-spacing:0;font-size:15px;color:var(--lilac-ink)">Restore from file</label><input id="imp" type="file" accept="application/json,.json" style="position:absolute;left:-9999px"></div>'+
+   '<p class="note" style="margin-top:6px">Tip: choose Google Drive, Files or WhatsApp in the share sheet to keep the file safe.</p>';
+  if(BKLIST.length){h+='<details style="margin-top:8px"><summary style="cursor:pointer;font-weight:800">Automatic copies on this phone ('+BKLIST.length+')</summary><div style="display:flex;flex-direction:column;gap:8px;margin-top:8px">'+BKLIST.map(function(b){return '<div class="row between"><span class="about">'+esc(b.day)+' · '+b.n+' words</span><button class="btn small soft" data-act="bkrestore" data-day="'+esc(b.day)+'">Restore</button></div>';}).join('')+'</div></details>';}
+  return h+'</div>';
+}
 /* ---------- speech ---------- */
 var SPEAKING=null;
 function normAudio(u){u=(u||'').trim();if(!u)return '';if(u.indexOf('//')===0)return 'https:'+u;if(u.indexOf('http://')===0)return 'https://'+u.slice(7);return u;}
@@ -469,8 +519,8 @@ function miniLayout(k){
   else{[0,1].forEach(function(i){h+='<rect x="'+(14+i*42)+'" y="6" width="26" height="28" rx="2" fill="'+(i?cd:ac)+'" transform="rotate('+(i?2:-2)+' '+(27+i*42)+' 20)"/>';});h+='<rect x="6" y="36" width="84" height="3" rx="1" fill="'+pl+'"/><rect x="20" y="39" width="3" height="5" fill="'+pl+'"/><rect x="73" y="39" width="3" height="5" fill="'+pl+'"/>';}
   return '<span style="display:block">'+h+'</svg></span>';
 }
-var APP_VERSION='2.1',APP_DATE='10 Dec 2026';
-var CHANGELOG=[['2.1','10 Dec 2026','Pronunciation fixed (works on Android and iPhone), new app logo.'],['2.0','19 Nov 2026','Find the right book cover by author, "Try another" cover, home screen shows only your bookshelf, version numbers.'],['1.9','19 Nov 2026','New app logo.'],['1.8','19 Nov 2026','Real book spines (cover color, title, author) and new scene themes: Lavender, Mint, Peach, Autumn Maple, Ocean.'],['1.7','18 Nov 2026','Cute light themes and a theme setup preview.'],['1.6','18 Nov 2026','One-tap add, page numbers, fill-in-the-blank practice and your own sentences.'],['1.5','18 Nov 2026','Cherry Blossom and Midnight Library themes, featured word, cleaner menu.'],['1.0','18 Nov 2026','First version: words, meanings, pronunciation, practice, library shelf.']];
+var APP_VERSION='2.2',APP_DATE='21 Dec 2026';
+var CHANGELOG=[['2.2','21 Dec 2026','Automatic daily backups on the phone, one-tap backup file you can send to Drive or WhatsApp, restore options and a reminder.'],['2.1','10 Dec 2026','Pronunciation fixed (works on Android and iPhone), new app logo.'],['2.0','19 Nov 2026','Find the right book cover by author, "Try another" cover, home screen shows only your bookshelf, version numbers.'],['1.9','19 Nov 2026','New app logo.'],['1.8','19 Nov 2026','Real book spines (cover color, title, author) and new scene themes: Lavender, Mint, Peach, Autumn Maple, Ocean.'],['1.7','18 Nov 2026','Cute light themes and a theme setup preview.'],['1.6','18 Nov 2026','One-tap add, page numbers, fill-in-the-blank practice and your own sentences.'],['1.5','18 Nov 2026','Cherry Blossom and Midnight Library themes, featured word, cleaner menu.'],['1.0','18 Nov 2026','First version: words, meanings, pronunciation, practice, library shelf.']];
 var SPINES=['#7A2630','#2F5D4A','#23365E','#B07A2A','#5B3A6B','#3C6E71','#8A4B2A','#4A4A52'],PILES=['#B8482C','#4F7A42','#4A6FA5','#D9A441','#9A5C8F','#3E8E8A'];
 function libItems(){var it=bookTitles().map(function(t){return {t:t,n:bookCount(t)};});it.push({add:true});return it;}
 function libraryHtml(){
@@ -607,7 +657,8 @@ function vSettings(){
   h+='<div class="setcard"><h2>2. Colors</h2><p class="sub">The look and feel. It works with any layout.</p>'+skinTiles('skin')+'</div>';
   h+='<div class="setcard"><h2>Daily goal</h2>'+goalChips('setgoal',S.settings.goal,[3,5,10,15],' words')+'<h2>Words in one practice</h2>'+goalChips('setsess',S.settings.session,[5,10,20],' words')+'<h2>Text size</h2><div class="chips">'+[['small','Small'],['normal','Normal'],['large','Large']].map(function(t){return '<button class="chip" data-act="settext" data-v="'+t[0]+'" aria-pressed="'+(S.settings.text===t[0])+'">'+t[1]+'</button>';}).join('')+'</div></div>';
   h+='<div class="setcard"><h2>Install</h2>'+(S.deferred?'<button class="btn" data-act="installapp">Install My Words on this device</button>':'<p class="about"><b>Android (Chrome):</b> tap the ⋮ menu, then Install app.<br><b>iPhone and iPad (Safari):</b> tap Share, then Add to Home Screen.</p>')+'</div>';
-  h+='<div class="setcard"><h2>Your data</h2><p class="about">Your words are saved on this device. Make a backup now and then.</p><div class="row" style="flex-wrap:wrap"><button class="btn small soft" data-act="exportcsv">Export as CSV</button><button class="btn small soft" data-act="exportjson">Backup file</button><label class="btn small soft" for="imp" style="display:inline-flex;align-items:center;cursor:pointer;text-transform:none;letter-spacing:0;font-size:15px;color:var(--lilac-ink)">Restore backup</label><input id="imp" type="file" accept="application/json,.json" style="position:absolute;left:-9999px"></div>'+
+  h+=bkCard();
+  h+='<div class="setcard"><h2>Your data</h2><p class="about">Export your words to a spreadsheet, or clear everything from this phone.</p><div class="row" style="flex-wrap:wrap"><button class="btn small soft" data-act="exportcsv">Export as CSV</button></div>'+
      (S.confirmReset?'<div class="row"><button class="btn ghost small" data-act="resetno" style="flex:1">Keep my words</button><button class="btn again small" data-act="resetyes" style="flex:1">Delete everything</button></div>':'<button class="btn ghost small" data-act="resetask">Delete all my words</button>')+'</div>';
   h+='<div class="setcard"><h2>About</h2><p class="about"><b>My Words, version '+APP_VERSION+'</b> ('+APP_DATE+')</p><details style="margin-top:8px"><summary style="cursor:pointer;font-weight:800">What is new</summary><div class="about" style="margin-top:8px">'+CHANGELOG.map(function(c){return '<p style="margin:0 0 10px"><b>'+c[0]+'</b> · '+c[1]+'<br>'+c[2]+'</p>';}).join('')+'</div></details></div>';
   return h;
@@ -699,7 +750,7 @@ function render(){
   v.innerHTML=h;
   var due=dueCount(),tabs=[['home','Home'],['words','Words'],['add','Add'],['practice','Practice'],['settings','Settings']],n='';
   tabs.forEach(function(t){var cur=S.tab===t[0]?' aria-current="page"':'';
-    n+='<button'+(t[0]==='add'?' class="fab" aria-label="Add a word"':'')+' data-act="tab" data-t="'+t[0]+'"'+cur+'>'+ICO[t[0]]+(t[0]==='add'?'':t[1])+(t[0]==='practice'&&due?'<span class="dot">'+due+'</span>':'')+'</button>';});
+    n+='<button'+(t[0]==='add'?' class="fab" aria-label="Add a word"':'')+' data-act="tab" data-t="'+t[0]+'"'+cur+'>'+ICO[t[0]]+(t[0]==='add'?'':t[1])+(t[0]==='practice'&&due?'<span class="dot">'+due+'</span>':'')+(t[0]==='settings'&&backupDue()?'<span class="dot" style="min-width:10px;height:10px;padding:0;top:4px;right:calc(50% - 20px)"></span>':'')+'</button>';});
   $('#nav').innerHTML=n;
   bookTitles().forEach(ensureInfo);
   if(S.tab==='add'){updateCovPrev();if(!S._fo){S._fo=1;setTimeout(function(){var e=$('#aw');if(e&&!S.add.word)e.focus();},60);}}else S._fo=0;
@@ -738,12 +789,8 @@ document.addEventListener('change',function(e){
   if(e.target&&e.target.id==='imp'&&e.target.files&&e.target.files[0]){
     var fr=new FileReader();
     fr.onload=function(){try{
-      var d=JSON.parse(fr.result),have={},n=0;
-      S.words.forEach(function(w){have[w.word.toLowerCase()]=1;});
-      (d.items||[]).forEach(function(w){if(w&&w.word&&!have[String(w.word).toLowerCase()]){S.words.push(w);n++;}});
-      if(d.covers)for(var k in d.covers){if(S.covers[k]===undefined)S.covers[k]=d.covers[k];}
-      if(d.info)for(var k2 in d.info){if(!S.info[k2])S.info[k2]=d.info[k2];}
-      save();toast(n+' word'+(n===1?'':'s')+' restored');render();
+      var d=JSON.parse(fr.result),n=bkApply(d,false);
+      toast(n+' word'+(n===1?'':'s')+' restored');render();
     }catch(err){toast('That file could not be read');}};
     fr.readAsText(e.target.files[0]);
   }
@@ -765,7 +812,8 @@ document.addEventListener('click',function(e){
   else if(act==='settext'){S.settings.text=b.getAttribute('data-v');applyText();save();render();}
   else if(act==='obdone'){S.settings.onboarded=true;S.stage='app';S.tab='home';save();render();}
   else if(act==='exportcsv'){exportCsv();}
-  else if(act==='exportjson'){download('my-words-backup.json',JSON.stringify({items:S.words,meta:S.meta,covers:S.covers,info:S.info,settings:S.settings}),'application/json');}
+  else if(act==='exportjson'){shareBackup();}
+  else if(act==='bkrestore'){var dy=b.getAttribute('data-day'),sn=BKLIST.filter(function(x){return x.day===dy;})[0];if(sn){try{var nn=bkApply(JSON.parse(sn.data),false);toast(nn+' word'+(nn===1?'':'s')+' brought back');render();}catch(e){toast('Could not restore that copy');}}}
   else if(act==='resetask'){S.confirmReset=true;render();}
   else if(act==='resetno'){S.confirmReset=false;render();}
   else if(act==='resetyes'){S.words=[];S.meta={streak:0,last:'',best:0,day:{date:'',count:0}};S.covers={};S.info={};S.confirmReset=false;save();toast('All words deleted');render();}
@@ -812,6 +860,7 @@ applyText();
 if(!DEMO){if(!S.settings.onboarded){S.stage='onboard';}else{S.stage='splash';setTimeout(function(){if(S.stage==='splash'){S.stage='app';renderOverlay();}},1700);}}
 render();
 fetchCovers();
+if(!DEMO){try{if(navigator.storage&&navigator.storage.persist)navigator.storage.persist();}catch(e){}bkAutoRestore();bkRefresh();setTimeout(function(){bkSnap(true);if(backupDue()&&S.settings.onboarded&&sessionStorage&&!sessionStorage.getItem('bknag')){try{sessionStorage.setItem('bknag','1');}catch(e){}setTimeout(function(){toast('Time to save a backup file (Settings)');},2500);}},3000);}
 if('serviceWorker' in navigator&&!DEMO){window.addEventListener('load',function(){navigator.serviceWorker.register('sw.js').catch(function(){});});}
 })();
 </script>
