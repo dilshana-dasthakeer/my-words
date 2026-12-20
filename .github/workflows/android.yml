@@ -68,3 +68,7 @@ jobs:
         run: |
           gh release delete apk-latest --yes --cleanup-tag || true
           gh release create apk-latest my-words.apk --title "My Words (Android app) v$(cat .appver 2>/dev/null)" --notes "Install: download my-words.apk on your Android phone and open it. Allow installs from this source if asked."
+          VER=$(cat .appver)
+          cp my-words.apk "my-words-v$VER.apk"
+          gh release delete "v$VER" --yes --cleanup-tag || true
+          gh release create "v$VER" "my-words-v$VER.apk" --title "My Words v$VER (Android)" --notes "Version $VER. Download my-words-v$VER.apk on your Android phone and open it."
