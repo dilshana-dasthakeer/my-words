@@ -382,12 +382,22 @@ var SPEAKING=null;
 function normAudio(u){u=(u||'').trim();if(!u)return '';if(u.indexOf('//')===0)return 'https:'+u;if(u.indexOf('http://')===0)return 'https://'+u.slice(7);return u;}
 function playUrl(u){return new Promise(function(res){try{var au=new Audio();SPEAKING=au;var done=false,fin=function(ok){if(!done){done=true;res(ok);}};au.onerror=function(){fin(false);};au.onended=function(){fin(true);};au.src=u;var p=au.play();if(p&&p.then)p.then(function(){setTimeout(function(){fin(true);},400);}).catch(function(){fin(false);});setTimeout(function(){fin(false);},6000);}catch(e){res(false);}});}
 function voicesReady(){return new Promise(function(res){try{var v=speechSynthesis.getVoices();if(v&&v.length)return res(v);var t=setTimeout(function(){res([]);},900);speechSynthesis.onvoiceschanged=function(){clearTimeout(t);res(speechSynthesis.getVoices()||[]);};}catch(e){res([]);}});}
-async function speakTts(text){
-  try{if(!('speechSynthesis' in window)||typeof SpeechSynthesisUtterance==='undefined')return false;
-    var vs=await voicesReady();if(!vs.length)return false;
-    var v=vs.filter(function(x){return /^en[-_]/i.test(x.lang);})[0]||vs[0];
-    return await new Promise(function(res){var u=new SpeechSynthesisUtterance(text);u.voice=v;u.lang=v.lang||'en-US';u.rate=.85;var d=false,f=function(o){if(!d){d=true;res(o);}};u.onend=function(){f(true);};u.onerror=function(){f(false);};u.onstart=function(){setTimeout(function(){f(true);},300);};speechSynthesis.cancel();speechSynthesis.speak(u);setTimeout(function(){f(false);},3000);});
-  }catch(e){return false;}
+function speakTts(text){
+  return new Promise(function(res){
+    try{
+      if(!('speechSynthesis' in window)||typeof SpeechSynthesisUtterance==='undefined')return res(false);
+      var u=new SpeechSynthesisUtterance(text),vs=speechSynthesis.getVoices()||[];
+      var v=vs.filter(function(x){return /^en[-_](US|GB)/i.test(x.lang);})[0]||vs.filter(function(x){return /^en/i.test(x.lang);})[0];
+      if(v){u.voice=v;u.lang=v.lang;}else u.lang='en-US';
+      u.rate=.85;u.volume=1;
+      var d=false,f=function(o){if(!d){d=true;res(o);}};
+      u.onstart=function(){f(true);};u.onend=function(){f(true);};u.onerror=function(){f(false);};
+      try{speechSynthesis.cancel();}catch(e){}
+      speechSynthesis.speak(u);
+      try{speechSynthesis.resume();}catch(e){}
+      setTimeout(function(){f(speechSynthesis.speaking||speechSynthesis.pending);},1500);
+    }catch(e){res(false);}
+  });
 }
 async function speak(text){
   var audio='';
@@ -395,11 +405,11 @@ async function speak(text){
   S.words.forEach(function(w){if(w.word===text&&w.audio)audio=w.audio;});
   try{if(SPEAKING){SPEAKING.pause();}}catch(e){}
   var a=normAudio(audio);
-  if(a&&await playUrl(a))return;
-  if(await speakTts(text))return;
+  if(!a){if(await speakTts(text))return;}
+  else{if(await playUrl(a))return;if(await speakTts(text))return;}
   var g='https://translate.google.com/translate_tts?ie=UTF-8&client=tw-ob&tl=en&q='+encodeURIComponent(text);
   if(await playUrl(g))return;
-  toast('Sound is not available on this phone');
+  toast('No sound. Check the silent switch and volume, then try again');
 }
 var SPK='<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9z"/><path d="M16.5 8.5a5 5 0 0 1 0 7"/><path d="M19 6a8.5 8.5 0 0 1 0 12"/></svg>';
 function spk(w){return '<button class="speak" data-act="speak" data-w="'+esc(w)+'" aria-label="Hear '+esc(w)+'">'+SPK+'</button>';}
@@ -519,8 +529,8 @@ function miniLayout(k){
   else{[0,1].forEach(function(i){h+='<rect x="'+(14+i*42)+'" y="6" width="26" height="28" rx="2" fill="'+(i?cd:ac)+'" transform="rotate('+(i?2:-2)+' '+(27+i*42)+' 20)"/>';});h+='<rect x="6" y="36" width="84" height="3" rx="1" fill="'+pl+'"/><rect x="20" y="39" width="3" height="5" fill="'+pl+'"/><rect x="73" y="39" width="3" height="5" fill="'+pl+'"/>';}
   return '<span style="display:block">'+h+'</svg></span>';
 }
-var APP_VERSION='2.2',APP_DATE='21 Dec 2026';
-var CHANGELOG=[['2.2','21 Dec 2026','Automatic daily backups on the phone, one-tap backup file you can send to Drive or WhatsApp, restore options and a reminder.'],['2.1','10 Dec 2026','Pronunciation fixed (works on Android and iPhone), new app logo.'],['2.0','19 Nov 2026','Find the right book cover by author, "Try another" cover, home screen shows only your bookshelf, version numbers.'],['1.9','19 Nov 2026','New app logo.'],['1.8','19 Nov 2026','Real book spines (cover color, title, author) and new scene themes: Lavender, Mint, Peach, Autumn Maple, Ocean.'],['1.7','18 Nov 2026','Cute light themes and a theme setup preview.'],['1.6','18 Nov 2026','One-tap add, page numbers, fill-in-the-blank practice and your own sentences.'],['1.5','18 Nov 2026','Cherry Blossom and Midnight Library themes, featured word, cleaner menu.'],['1.0','18 Nov 2026','First version: words, meanings, pronunciation, practice, library shelf.']];
+var APP_VERSION='2.3',APP_DATE='21 Dec 2026';
+var CHANGELOG=[['2.3','21 Dec 2026','Pronunciation now speaks the word with the phone voice right away when no recording exists.'],['2.2','21 Dec 2026','Automatic daily backups on the phone, one-tap backup file you can send to Drive or WhatsApp, restore options and a reminder.'],['2.1','10 Dec 2026','Pronunciation fixed (works on Android and iPhone), new app logo.'],['2.0','19 Nov 2026','Find the right book cover by author, "Try another" cover, home screen shows only your bookshelf, version numbers.'],['1.9','19 Nov 2026','New app logo.'],['1.8','19 Nov 2026','Real book spines (cover color, title, author) and new scene themes: Lavender, Mint, Peach, Autumn Maple, Ocean.'],['1.7','18 Nov 2026','Cute light themes and a theme setup preview.'],['1.6','18 Nov 2026','One-tap add, page numbers, fill-in-the-blank practice and your own sentences.'],['1.5','18 Nov 2026','Cherry Blossom and Midnight Library themes, featured word, cleaner menu.'],['1.0','18 Nov 2026','First version: words, meanings, pronunciation, practice, library shelf.']];
 var SPINES=['#7A2630','#2F5D4A','#23365E','#B07A2A','#5B3A6B','#3C6E71','#8A4B2A','#4A4A52'],PILES=['#B8482C','#4F7A42','#4A6FA5','#D9A441','#9A5C8F','#3E8E8A'];
 function libItems(){var it=bookTitles().map(function(t){return {t:t,n:bookCount(t)};});it.push({add:true});return it;}
 function libraryHtml(){
